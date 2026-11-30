@@ -7,7 +7,7 @@ each point. Numbers for the paper text, not a figure (paper: 15-38% saving)."""
 import numpy as np
 from scipy import stats
 
-from calm import Config, Algorithm1
+from calm import Algorithm1, Config
 
 
 def run(policy, n_seeds, **overrides):
@@ -23,9 +23,9 @@ def run(policy, n_seeds, **overrides):
 
 
 N_SEEDS = 8
-AREAS_M = [5000.0, 7000.0, 9000.0]          # larger area => sparser rural deployment
+AREAS_M = [5000.0, 7000.0, 9000.0]  # larger area => sparser rural deployment
 UE_COUNTS = [60, 80, 110]
-BASE = dict(scenario_type="rma", ue_speed_ms=35.0)
+BASE = {"scenario_type": "rma", "ue_speed_ms": 35.0}
 
 
 def sweep(label, settings):
@@ -38,11 +38,13 @@ def sweep(label, settings):
         a3_cost, calm_cost = a3_cho["ue_ctrl_cost_per_ueslot"], calm["ue_ctrl_cost_per_ueslot"]
         saving_pct = 100 * (1 - calm_cost / a3_cost)
         savings_pct.append(saving_pct)
-        print(f"{name:>12}{a3_cost:10.2f}{100*a3_cho['fail_prob']:8.2f}%{calm_cost:11.2f}{100*calm['fail_prob']:9.2f}%{saving_pct:8.0f}%")
+        print(
+            f"{name:>12}{a3_cost:10.2f}{100 * a3_cho['fail_prob']:8.2f}%{calm_cost:11.2f}{100 * calm['fail_prob']:9.2f}%{saving_pct:8.0f}%"
+        )
     print(f"  saving range: {min(savings_pct):.0f}-{max(savings_pct):.0f}%")
     return savings_pct
 
 
-area_savings = sweep("area_m (cell sparsity)", [(dict(area_m=a, n_ue=80), f"area={a:.0f}") for a in AREAS_M])
-density_savings = sweep("n_ue (density)", [(dict(area_m=7000.0, n_ue=n), f"n_ue={n}") for n in UE_COUNTS])
+area_savings = sweep("area_m (cell sparsity)", [({"area_m": a, "n_ue": 80}, f"area={a:.0f}") for a in AREAS_M])
+density_savings = sweep("n_ue (density)", [({"area_m": 7000.0, "n_ue": n}, f"n_ue={n}") for n in UE_COUNTS])
 print(f"\nOVERALL saving range: {min(area_savings + density_savings):.0f}-{max(area_savings + density_savings):.0f}%")

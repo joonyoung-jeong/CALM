@@ -1,6 +1,6 @@
 import numpy as np
 
-from .scenario import A3_OFFSET_DB, A3_HYS_DB, sigmoid
+from .scenario import sigmoid
 
 
 # below are utility functions
@@ -11,18 +11,10 @@ def init_mobility_ctrl_state(
         "prepared_cho": np.zeros(n_ue, bool),
         "prepared_ntn": np.zeros(n_ue, bool),
         "on_ntn": np.zeros(n_ue, bool),
-        "meas_suppressed": np.zeros(
-            n_ue, bool
-        ),  # measurement suppressed in the last slot
-        "cho_age_slots": np.zeros(
-            n_ue, int
-        ),  # slots since the CHO candidate was prepared
-        "srxlev_ref_db": np.full(
-            n_ue, np.nan
-        ),  # TS 38.304 low-mobility reference SrxlevRef
-        "lowmob_time_s": np.zeros(
-            n_ue
-        ),  # time within +/- s-SearchDeltaP of the reference
+        "meas_suppressed": np.zeros(n_ue, bool),  # measurement suppressed in the last slot
+        "cho_age_slots": np.zeros(n_ue, int),  # slots since the CHO candidate was prepared
+        "srxlev_ref_db": np.full(n_ue, np.nan),  # TS 38.304 low-mobility reference SrxlevRef
+        "lowmob_time_s": np.zeros(n_ue),  # time within +/- s-SearchDeltaP of the reference
         "prev_a3_margin_db": np.full(n_ue, np.nan),
     }  # PCHO trend state
     return mobility_ctrl_state_dict
@@ -53,10 +45,7 @@ def compute_ue_ctrl_cost(mobility_ctrl_action_decision_dict, cfg):  # Eq. (20)
     n_probes = mobility_ctrl_action_decision_dict["do_probe"].astype(float)
     ue_ctrl_cost_components_dict = {
         "meas_report": cfg.e_meas * mobility_ctrl_action_decision_dict["meas_level"]
-        + cfg.e_report
-        * (
-            mobility_ctrl_action_decision_dict["meas_level"] * 0.8
-        ),  # reports scale with measurement
+        + cfg.e_report * (mobility_ctrl_action_decision_dict["meas_level"] * 0.8),  # reports scale with measurement
         "scan_probe": cfg.e_scan * n_probes + cfg.e_probe * n_probes,
         "cho_rrc": cfg.e_cho * n_handover_events + cfg.e_rrc * n_rrc_transmissions,
     }
@@ -75,9 +64,7 @@ def baseline_reactive_rule(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # baseline tier rule: fall back on any risk, return when none
     risky = is_risky(short_horizon_risk_indicators_dict, cfg)
-    do_fallback = (
-        mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_state_dict["on_ntn"]
-    ) & risky
+    do_fallback = (mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_state_dict["on_ntn"]) & risky
     do_return = mobility_ctrl_state_dict["on_ntn"] & ~risky
     return do_fallback, do_return
 
@@ -85,12 +72,9 @@ def baseline_reactive_rule(
 def baseline_meas_relax_rule(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # TS 38.304 Sec. 5.2.4.9 relaxation from the serving RSRP, Srxlev = RSRP - RSRP_min
-    srxlev_db = (
-        short_horizon_risk_indicators_dict["serving_rsrp_dbm"] - cfg.rsrp_min_dbm
-    )
+    srxlev_db = short_horizon_risk_indicators_dict["serving_rsrp_dbm"] - cfg.rsrp_min_dbm
     reset_reference = np.isnan(mobility_ctrl_state_dict["srxlev_ref_db"]) | (
-        np.abs(srxlev_db - mobility_ctrl_state_dict["srxlev_ref_db"])
-        >= cfg.s_search_delta_p_db
+        np.abs(srxlev_db - mobility_ctrl_state_dict["srxlev_ref_db"]) >= cfg.s_search_delta_p_db
     )
     mobility_ctrl_state_dict["srxlev_ref_db"] = np.where(
         reset_reference, srxlev_db, mobility_ctrl_state_dict["srxlev_ref_db"]
@@ -108,40 +92,26 @@ def baseline_meas_relax_rule(
 
 
 # below are the baseline policies
-def policy_blaster_only(
-    short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
-):  # RRM-only baseline
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+def policy_blaster_only(short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg):  # RRM-only baseline
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     mobility_ctrl_action_decision_dict["meas_level"][:] = cfg.meas_level_suppress
     return mobility_ctrl_action_decision_dict
 
 
-def policy_always_measure(
-    short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
-):  # Always-measure baseline
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+def policy_always_measure(short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg):  # Always-measure baseline
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     mobility_ctrl_action_decision_dict["meas_level"][:] = cfg.meas_level_enhance
     mobility_ctrl_action_decision_dict["do_cho"][:] = True
     mobility_ctrl_action_decision_dict["do_probe"][:] = True
     (
         mobility_ctrl_action_decision_dict["do_fallback"],
         mobility_ctrl_action_decision_dict["do_return"],
-    ) = baseline_reactive_rule(
-        short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
-    )
+    ) = baseline_reactive_rule(short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg)
     return mobility_ctrl_action_decision_dict
 
 
-def policy_cho_all(
-    short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
-):  # CHO-all baseline
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+def policy_cho_all(short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg):  # CHO-all baseline
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     mobility_ctrl_action_decision_dict["do_cho"][:] = True
     return mobility_ctrl_action_decision_dict
 
@@ -149,9 +119,7 @@ def policy_cho_all(
 def policy_a3_cho(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # A3-CHO baseline: prepare on the A3 rising edge, reuse until released (FCHO)
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     mobility_ctrl_action_decision_dict["do_cho"] = (
         short_horizon_risk_indicators_dict["p_H"] > cfg.epsilon_H
     ) & ~mobility_ctrl_state_dict["prepared_cho"]
@@ -173,9 +141,7 @@ def policy_a3_cho_38840(
 def policy_pcho(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # PCHO baseline (Lee et al. 2020): prepare when the extrapolated A3 margin meets the A3 condition
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     a3_margin_db = short_horizon_risk_indicators_dict["a3_neigh_margin"]
     margin_trend_db = np.where(
         np.isnan(mobility_ctrl_state_dict["prev_a3_margin_db"]),
@@ -183,7 +149,7 @@ def policy_pcho(
         a3_margin_db - mobility_ctrl_state_dict["prev_a3_margin_db"],
     )
     mobility_ctrl_state_dict["prev_a3_margin_db"] = a3_margin_db.copy()
-    a3_threshold_db = A3_OFFSET_DB + A3_HYS_DB
+    a3_threshold_db = cfg.a3_offset_db + cfg.a3_hysteresis_db
     predicted_margin_db = a3_margin_db + margin_trend_db * cfg.pcho_pred_horizon
     mobility_ctrl_action_decision_dict["do_cho"] = (
         (predicted_margin_db > a3_threshold_db) | (a3_margin_db > a3_threshold_db)
@@ -194,25 +160,15 @@ def policy_pcho(
 def policy_predictor_only(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # Predictor-only baseline: fixed reaction rule on the risk indicators
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     risky = is_risky(short_horizon_risk_indicators_dict, cfg)
-    mobility_ctrl_action_decision_dict["meas_level"] = np.where(
-        risky, cfg.meas_level_enhance, cfg.meas_level_keep
-    )
-    mobility_ctrl_action_decision_dict["do_cho"] = risky & (
-        short_horizon_risk_indicators_dict["p_H"] > cfg.epsilon_H
-    )
-    mobility_ctrl_action_decision_dict["do_probe"] = risky & (
-        short_horizon_risk_indicators_dict["p_R"] > cfg.epsilon_R
-    )
+    mobility_ctrl_action_decision_dict["meas_level"] = np.where(risky, cfg.meas_level_enhance, cfg.meas_level_keep)
+    mobility_ctrl_action_decision_dict["do_cho"] = risky & (short_horizon_risk_indicators_dict["p_H"] > cfg.epsilon_H)
+    mobility_ctrl_action_decision_dict["do_probe"] = risky & (short_horizon_risk_indicators_dict["p_R"] > cfg.epsilon_R)
     (
         mobility_ctrl_action_decision_dict["do_fallback"],
         mobility_ctrl_action_decision_dict["do_return"],
-    ) = baseline_reactive_rule(
-        short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
-    )
+    ) = baseline_reactive_rule(short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg)
     return mobility_ctrl_action_decision_dict
 
 
@@ -229,12 +185,10 @@ def tn_stability_indicator(short_horizon_risk_indicators_dict, cfg):  # Eq. (21)
 def tn_first_rule(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # Eq. (35)-(36), with the return condition on F_fb
-    fallback_need = np.clip(
-        short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0
+    fallback_need = np.clip(short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0)
+    do_fallback = (mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_state_dict["on_ntn"]) & (
+        fallback_need >= cfg.epsilon_fb
     )
-    do_fallback = (
-        mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_state_dict["on_ntn"]
-    ) & (fallback_need >= cfg.epsilon_fb)
     do_return = mobility_ctrl_state_dict["on_ntn"] & (fallback_need < cfg.epsilon_fb)
     return do_fallback, do_return
 
@@ -252,28 +206,17 @@ def meas_level_rule(risk, tn_stable, cfg):  # Eq. (34)
 def policy_calm(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # CALM reactive, Eq. (31)-(36) with H = 1
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     tn_stable = tn_stability_indicator(short_horizon_risk_indicators_dict, cfg)
-    fallback_need = np.clip(
-        short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0
-    )
+    fallback_need = np.clip(short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0)
     # CHO covers HOF and the RLF that occurs while a TN cell is still available;
     # NTN probing is reserved for predicted fallback need
     benefit_cho = (
         cfg.kappa_H * short_horizon_risk_indicators_dict["p_H"]
         + cfg.kappa_R * short_horizon_risk_indicators_dict["p_R"] * (1 - fallback_need)
     ) * cfg.M_H
-    benefit_probe = (
-        cfg.kappa_R
-        * short_horizon_risk_indicators_dict["p_R"]
-        * fallback_need
-        * cfg.M_N
-    )
-    mobility_ctrl_action_decision_dict["do_cho"] = benefit_cho > cfg.rho_C * (
-        cfg.e_cho + cfg.e_rrc
-    )
+    benefit_probe = cfg.kappa_R * short_horizon_risk_indicators_dict["p_R"] * fallback_need * cfg.M_N
+    mobility_ctrl_action_decision_dict["do_cho"] = benefit_cho > cfg.rho_C * (cfg.e_cho + cfg.e_rrc)
     mobility_ctrl_action_decision_dict["do_probe"] = benefit_probe > (
         cfg.rho_C * (cfg.e_probe + cfg.e_scan) + cfg.rho_N * tn_stable
     )
@@ -295,14 +238,10 @@ def policy_calm(
 def policy_calm_lookahead(
     short_horizon_risk_indicators_dict, mobility_ctrl_state_dict, cfg
 ):  # CALM proactive, Eq. (28), (31)-(36)
-    mobility_ctrl_action_decision_dict = empty_decision(
-        len(short_horizon_risk_indicators_dict["p_R"]), cfg
-    )
+    mobility_ctrl_action_decision_dict = empty_decision(len(short_horizon_risk_indicators_dict["p_R"]), cfg)
     tn_stable = tn_stability_indicator(short_horizon_risk_indicators_dict, cfg)
     reuse_window = max(int(cfg.horizon), 1)
-    fallback_need = np.clip(
-        short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0
-    )
+    fallback_need = np.clip(short_horizon_risk_indicators_dict["fallback_necessity_score"], 0.0, 1.0)
     cho_risk = np.maximum(
         short_horizon_risk_indicators_dict["p_R"],
         sigmoid(cfg.T_min_slots - short_horizon_risk_indicators_dict["tn_dwell_time"]),
@@ -310,18 +249,12 @@ def policy_calm_lookahead(
     cost_cho = (cfg.e_cho + cfg.e_rrc) / reuse_window
     cost_probe = (cfg.e_probe + cfg.e_scan) / reuse_window
     benefit_cho = (
-        cfg.kappa_H * short_horizon_risk_indicators_dict["p_H"]
-        + cfg.kappa_R * cho_risk * (1 - fallback_need)
+        cfg.kappa_H * short_horizon_risk_indicators_dict["p_H"] + cfg.kappa_R * cho_risk * (1 - fallback_need)
     ) * cfg.M_H
-    benefit_probe = (
-        cfg.kappa_R
-        * short_horizon_risk_indicators_dict["p_R"]
-        * fallback_need
-        * cfg.M_N
-    )
-    mobility_ctrl_action_decision_dict["do_cho"] = (
-        benefit_cho > cfg.rho_C * cost_cho
-    ) & ~mobility_ctrl_state_dict["prepared_cho"]
+    benefit_probe = cfg.kappa_R * short_horizon_risk_indicators_dict["p_R"] * fallback_need * cfg.M_N
+    mobility_ctrl_action_decision_dict["do_cho"] = (benefit_cho > cfg.rho_C * cost_cho) & ~mobility_ctrl_state_dict[
+        "prepared_cho"
+    ]
     mobility_ctrl_action_decision_dict["do_probe"] = (
         benefit_probe > (cfg.rho_C * cost_probe + cfg.rho_N * tn_stable)
     ) & ~mobility_ctrl_state_dict["prepared_ntn"]
@@ -356,24 +289,19 @@ POLICIES = {
 # below is the per-slot execution of a decision
 def apply_decision(
     mobility_ctrl_action_decision_dict,
-    truth_dict,
+    results_dict,
     mobility_ctrl_state_dict,
     cfg,
     ran_gen,
     is_serving_ntn,
 ):  # apply the decision to z_i, Eq. (19), then score the true RLF/HOF of this slot against the prepared candidates
-    n_ue = len(truth_dict["p_R"])
-    newly_prepared = (
-        mobility_ctrl_action_decision_dict["do_cho"]
-        & ~mobility_ctrl_state_dict["prepared_cho"]
-    )
+    n_ue = len(results_dict["p_R"])
+    newly_prepared = mobility_ctrl_action_decision_dict["do_cho"] & ~mobility_ctrl_state_dict["prepared_cho"]
     mobility_ctrl_state_dict["prepared_cho"] = (
-        mobility_ctrl_state_dict["prepared_cho"]
-        | mobility_ctrl_action_decision_dict["do_cho"]
+        mobility_ctrl_state_dict["prepared_cho"] | mobility_ctrl_action_decision_dict["do_cho"]
     )
     mobility_ctrl_state_dict["prepared_ntn"] = (
-        mobility_ctrl_state_dict["prepared_ntn"]
-        | mobility_ctrl_action_decision_dict["do_probe"]
+        mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_action_decision_dict["do_probe"]
     )
     mobility_ctrl_state_dict["cho_age_slots"] = np.where(
         ~mobility_ctrl_state_dict["prepared_cho"],
@@ -381,63 +309,37 @@ def apply_decision(
         np.where(newly_prepared, 0, mobility_ctrl_state_dict["cho_age_slots"] + 1),
     )
     mobility_ctrl_state_dict["on_ntn"] = (
-        mobility_ctrl_state_dict["on_ntn"]
-        | mobility_ctrl_action_decision_dict["do_fallback"]
+        mobility_ctrl_state_dict["on_ntn"] | mobility_ctrl_action_decision_dict["do_fallback"]
     ) & ~mobility_ctrl_action_decision_dict["do_return"]  # sustained NTN residence
 
-    rlf_event, hof_event = truth_dict["rlf_event"], truth_dict["hof_event"]
-    has_ntn_alternative = (
-        mobility_ctrl_state_dict["prepared_ntn"]
-        | mobility_ctrl_state_dict["on_ntn"]
-        | is_serving_ntn
-    )
-    tn_available = truth_dict["fallback_necessity_score"] < 0.5
+    is_rlf_event, is_hof_event = results_dict["is_rlf_event"], results_dict["is_hof_event"]
+    has_ntn_alternative = mobility_ctrl_state_dict["prepared_ntn"] | mobility_ctrl_state_dict["on_ntn"] | is_serving_ntn
+    tn_available = results_dict["fallback_necessity_score"] < 0.5
     # a prepared CHO candidate executes in time with a probability that grows with its lead time
     cho_success_prob = cfg.m_cho_max * np.clip(
         mobility_ctrl_state_dict["cho_age_slots"] / cfg.cho_ready_slots, 0.0, 1.0
     )
-    cho_executes = mobility_ctrl_state_dict["prepared_cho"] & (
-        ran_gen.random(n_ue) < cho_success_prob
-    )
-    rlf_handled_by_cho = (
-        rlf_event & cho_executes & tn_available
-    )  # handed over within TN
-    rlf_handled_by_ntn = (
-        rlf_event & ~rlf_handled_by_cho & has_ntn_alternative
-    )  # fell back to NTN
-    rlf_unmitigated = rlf_event & ~rlf_handled_by_cho & ~has_ntn_alternative
-    hof_avoided = hof_event & cho_executes
-    hof_unmitigated = hof_event & ~hof_avoided
+    cho_executes = mobility_ctrl_state_dict["prepared_cho"] & (ran_gen.random(n_ue) < cho_success_prob)
+    rlf_handled_by_cho = is_rlf_event & cho_executes & tn_available  # handed over within TN
+    rlf_handled_by_ntn = is_rlf_event & ~rlf_handled_by_cho & has_ntn_alternative  # fell back to NTN
+    rlf_unmitigated = is_rlf_event & ~rlf_handled_by_cho & ~has_ntn_alternative
+    hof_avoided = is_hof_event & cho_executes
+    hof_unmitigated = is_hof_event & ~hof_avoided
     interruption = cfg.tau_prepared_fail * np.sum(
         rlf_handled_by_cho | rlf_handled_by_ntn | hof_avoided
     ) + cfg.tau_unprepared_fail * np.sum(rlf_unmitigated | hof_unmitigated)
 
-    on_ntn_this_slot = (
-        mobility_ctrl_state_dict["on_ntn"] | is_serving_ntn | rlf_handled_by_ntn
-    )
+    on_ntn_this_slot = mobility_ctrl_state_dict["on_ntn"] | is_serving_ntn | rlf_handled_by_ntn
     delay_ms = np.where(on_ntn_this_slot, cfg.ntn_delay_ms, cfg.tn_delay_ms)
-    truly_tn_stable = (truth_dict["p_R"] <= cfg.epsilon_R) & (
-        truth_dict["fallback_necessity_score"] < 0.5
-    )
-    ntn_use_penalty = int(
-        np.sum(
-            (mobility_ctrl_action_decision_dict["do_probe"] | on_ntn_this_slot)
-            & truly_tn_stable
-        )
-    )
+    truly_tn_stable = (results_dict["p_R"] <= cfg.epsilon_R) & (results_dict["fallback_necessity_score"] < 0.5)
+    ntn_use_penalty = int(np.sum((mobility_ctrl_action_decision_dict["do_probe"] | on_ntn_this_slot) & truly_tn_stable))
 
-    released = (truth_dict["p_R"] < cfg.epsilon_R) & (
-        truth_dict["p_H"] < cfg.epsilon_H
+    released = (results_dict["p_R"] < cfg.epsilon_R) & (
+        results_dict["p_H"] < cfg.epsilon_H
     )  # stale candidates are released
-    mobility_ctrl_state_dict["prepared_cho"] = (
-        mobility_ctrl_state_dict["prepared_cho"] & ~released
-    )
-    mobility_ctrl_state_dict["prepared_ntn"] = (
-        mobility_ctrl_state_dict["prepared_ntn"] & ~released
-    )
-    mobility_ctrl_state_dict["cho_age_slots"] = np.where(
-        released, 0, mobility_ctrl_state_dict["cho_age_slots"]
-    )
+    mobility_ctrl_state_dict["prepared_cho"] = mobility_ctrl_state_dict["prepared_cho"] & ~released
+    mobility_ctrl_state_dict["prepared_ntn"] = mobility_ctrl_state_dict["prepared_ntn"] & ~released
+    mobility_ctrl_state_dict["cho_age_slots"] = np.where(released, 0, mobility_ctrl_state_dict["cho_age_slots"])
     mobility_ctrl_state_dict["meas_suppressed"] = (
         mobility_ctrl_action_decision_dict["meas_level"] <= cfg.meas_level_suppress
     )

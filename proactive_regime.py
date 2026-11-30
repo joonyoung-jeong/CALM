@@ -5,7 +5,7 @@ proactive variant's reliability CI ever separates from the reactive one."""
 import numpy as np
 from scipy import stats
 
-from calm import Config, Algorithm1
+from calm import Algorithm1, Config
 
 
 def run(policy, n_seeds, **overrides):
@@ -21,10 +21,12 @@ def run(policy, n_seeds, **overrides):
 
 
 N_SEEDS = 50
-REGIMES = [("UMa baseline   v25 ISD~500", dict(ue_speed_ms=25.0, area_m=2000.0)),
-           ("fast/dense     v40 ISD~250", dict(ue_speed_ms=40.0, area_m=1000.0)),
-           ("very fast/micro v60 ISD~150", dict(ue_speed_ms=60.0, area_m=600.0)),
-           ("extreme        v80 ISD~100", dict(ue_speed_ms=80.0, area_m=400.0))]
+REGIMES = [
+    ("UMa baseline   v25 ISD~500", {"ue_speed_ms": 25.0, "area_m": 2000.0}),
+    ("fast/dense     v40 ISD~250", {"ue_speed_ms": 40.0, "area_m": 1000.0}),
+    ("very fast/micro v60 ISD~150", {"ue_speed_ms": 60.0, "area_m": 600.0}),
+    ("extreme        v80 ISD~100", {"ue_speed_ms": 80.0, "area_m": 400.0}),
+]
 
 print(f"{'regime':30s} | {'reactive fail%':>16s} | {'proactive fail%':>16s} | {'gap pp':>7s} | CIsep")
 print("-" * 100)
@@ -35,6 +37,8 @@ for label, overrides in REGIMES:
     proactive_fail_pct, proactive_ci_pct = 100 * proactive["fail_prob"], 100 * proactive["fail_prob_ci"]
     gap_pp = 100 * (reactive["fail_prob"] - proactive["fail_prob"])
     ci_separated = (reactive_fail_pct - reactive_ci_pct) > (proactive_fail_pct + proactive_ci_pct) and gap_pp >= 0.10
-    print(f"{label:30s} | {reactive_fail_pct:7.3f} +/-{reactive_ci_pct:5.3f} | {proactive_fail_pct:7.3f} +/-{proactive_ci_pct:5.3f} | "
-          f"{gap_pp:+7.3f} | {'YES' if ci_separated else 'no'}  (react cost {reactive['ue_ctrl_cost_per_ueslot']:.2f} "
-          f"proact {proactive['ue_ctrl_cost_per_ueslot']:.2f})")
+    print(
+        f"{label:30s} | {reactive_fail_pct:7.3f} +/-{reactive_ci_pct:5.3f} | {proactive_fail_pct:7.3f} +/-{proactive_ci_pct:5.3f} | "
+        f"{gap_pp:+7.3f} | {'YES' if ci_separated else 'no'}  (react cost {reactive['ue_ctrl_cost_per_ueslot']:.2f} "
+        f"proact {proactive['ue_ctrl_cost_per_ueslot']:.2f})"
+    )
