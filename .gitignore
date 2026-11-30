@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+results/
+*.png
+*.pdf
+*.out
+pareto_points.json
